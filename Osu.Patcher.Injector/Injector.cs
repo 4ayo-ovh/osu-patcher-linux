@@ -19,20 +19,47 @@ internal static class Injector
                 return;
             }
 
-            uint pid = args.Length > 0 && uint.TryParse(args[0], out var parsedPid)
-                ? parsedPid
-                : throw new ArgumentException("Please provide a PID as an argument.");
+            // Try to get PID from arguments, otherwise find osu! process automatically
+            uint pid;
+            Process process;
+            
+            if (args.Length > 0 && uint.TryParse(args[0], out var parsedPid))
+            {
+                // PID provided as argument
+                pid = parsedPid;
+                process = Process.GetProcessById((int)pid);
+                Console.WriteLine($"Using provided PID: {pid}");
+            }
+            else
+            {
+                // Find osu! process automatically
+                process = FindOsuProcess();
+                if (process == null)
+                {
+                    Console.Error.WriteLine("Could not find osu! process. Please make sure osu! is running.");
+                    Console.WriteLine("\nPress any key to continue...");
+                    Console.Write("\a");
+                    Console.ReadKey();
+                    return;
+                }
+                pid = (uint)process.Id;
+                Console.WriteLine($"Found osu! process with PID: {pid}");
+            }
 
-            using var process = Process.GetProcessById((int)pid);
-            EnsureSameBitness(process);
+            using (process)
+            {
+                EnsureSameBitness(process);
 
-            string cmdline = GetCommandLine(process);
-            var cliArgs = cmdline.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                string cmdline = GetCommandLine(process);
+                var cliArgs = cmdline.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
-            using var proc = new InjectableProcess(pid);
-            var dllPath = Path.GetFullPath(typeof(Injector).Assembly.Location + @"\..\osu!.hook.dll");
+                using var proc = new InjectableProcess(pid);
+                var dllPath = Path.GetFullPath(typeof(Injector).Assembly.Location + @"\..\osu!.hook.dll");
 
-            proc.Inject(dllPath, "Osu.Patcher.Hook.Hook", "Initialize");
+                Console.WriteLine($"Injecting hook into osu! (PID: {pid})...");
+                proc.Inject(dllPath, "Osu.Patcher.Hook.Hook", "Initialize");
+                Console.WriteLine("Injection successful!");
+            }
         }
         catch (Exception e)
         {
@@ -41,6 +68,37 @@ internal static class Injector
             Console.Write("\a");
             Console.ReadKey();
         }
+    }
+
+    private static Process? FindOsuProcess()
+    {
+        // Try common osu! process names
+        string processName = "osu!";
+        
+        var processes = Process.GetProcessesByName(processName);
+        if (processes.Length > 0)
+        {
+            foreach (var proc in processes)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(proc.MainWindowTitle))
+                    {
+                        return proc;
+                    }
+                }
+                catch
+                {
+                    // Skip if we can't access process info
+                }
+            }
+            
+            // If no process has a window title, just return the first one
+            return processes[0];
+        }
+
+        
+        return null;
     }
 
 
